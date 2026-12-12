@@ -233,8 +233,14 @@ def build_business_deal_cards() -> tuple:
 # Concepts
 faction_play_order = ["Working Class", "Middle Class", "Capitalists", "State"]
 faction_instantiate_order = ["Working Class", "Capitalists", "Middle Class", "State"]
+factions_with_population = ["Working Class", "Middle Class"]
 phases = ['Preparation','Action','Production','Elections','Scoring']
 industries = {'Healthcare': 'Healthcare','Education': 'Education','Luxury': 'Luxuries','Agriculture': 'Food','Media': 'Influence'}
+skills = list(industries.keys()) + ['Unskilled']
+worker_types = []
+for fac in factions_with_population:
+    for skill in skills:
+        worker_types.append((fac, skill))
 
 # Core Mechanics
 unions = build_unions()

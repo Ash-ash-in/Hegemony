@@ -38,8 +38,9 @@ import inspect
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
-from game.rules import FreeAction, MainAction, _WorkerSpawn
-from game.assets.references import industries
+from game import rules
+from game import agents as ag
+from game.assets.references import worker_types
 from game.assets.messages import MaskedState, ContextCall
 from game.states import GameState, Player
 
@@ -60,25 +61,22 @@ class BaseContext(ABC):
             gamestate: GameState, 
             player: Player,
             agent,
-            step_max: int,
-            parent: int | None = None,
-            parent_name: str | None = None
+            parent: int | None, # Not setting default so that None is only for parents
+            **kwargs
         ):
         """Sets up the core components without masking or compiling options"""
-        self.seq = next(self.seq_gen)
-        self.game_id = gamestate.game_id
-        self.parent_seq = parent if parent else self.seq
-        self.faction = player.faction
-        self.agent_type = agent.name
-        self.decision_in_progress = [] # Used for multi-step decisions like assign workers
-        self.decision_type = ""
-        self.step = (
-            0 if step_max == 0 else 1,
-            step_max
-        )
-        self.parent_name = parent_name if parent_name else ""
-        self.available_choices = {}
-        self.references = {}
+        self.seq: int = next(self.seq_gen)
+        self.game_id: str = gamestate.game_id
+        self.parent_seq: int = parent if parent is not None else self.seq
+        if self.seq < self.parent_seq:
+            raise ValueError("Parent is greater than context seq")
+        self.faction: str = player.faction
+        self.agent_type: str = agent.name
+        self.decision_in_progress: list = [] # Used for multi-step decisions like assign workers
+        self.decision_type: str = ""
+        self.step: tuple[int,int] = (1, kwargs.get("iterations", 1))
+        self.available_choices: dict = {}
+        self.references: dict = {}
 
     @abstractmethod
     def compile_options(self, gamestate, player) -> tuple[dict[str, list], dict]:
@@ -96,8 +94,7 @@ class BaseContext(ABC):
         call = ContextCall(
             self.masked_state, self.seq, self.game_id, self.parent_seq,
             self.faction, self.agent_type, self.decision_in_progress,
-            self.decision_type, self.step, self.parent_name,
-            self.options
+            self.decision_type, self.step, self.options
         )
         return call
 
@@ -106,16 +103,19 @@ class BaseContext(ABC):
         self.decision_in_progress.append(decision)
         return
 
-    def next_step(self) -> None:
-        assert self.step[0] != self.step[-1]
+    def next_step(self) -> bool:
+        if self.step[0] == self.step[-1]:
+            return False
         self.step = (self.step[0] + 1, self.step[-1])
-        return
+        # Each step is a new sequence - there could be other decisions taken between each step
+        self.seq = next(self.seq_gen)
+        return True
 
 
 class ActionContext(BaseContext):
-    def __init__(self, gamestate, player, agent) -> None:
+    def __init__(self, gamestate, player, agent, parent, **kwargs) -> None:
         # Set up a context with 2 steps and no parent
-        super().__init__(gamestate, player, agent, 2)
+        super().__init__(gamestate, player, agent, None, **kwargs)
         self.decision_type = 'choose_action'
 
     def compile_options(self, gamestate: GameState, player: Player) -> tuple[dict[str, list], dict[str, Any]]:
@@ -157,7 +157,7 @@ class ActionContext(BaseContext):
         # Compile free actions from rules
         if allowed_free:
             self.references["free_action"] = {}
-            for name, clsmthd in inspect.getmembers(FreeAction, inspect.isclass):
+            for name, clsmthd in inspect.getmembers(rules.FreeAction, inspect.isclass):
                 if hasattr(clsmthd, "check"):
                     if clsmthd.check(gamestate, player).validity:
                         self.references["free_action"][name] = clsmthd
@@ -171,253 +171,64 @@ class ActionContext(BaseContext):
         # Compile main actions from rules
         if allowed_main:
             self.references["main_action"] = {}
-            for name, clsmthd in inspect.getmembers(MainAction, inspect.isclass):
+            for name, clsmthd in inspect.getmembers(rules.MainAction, inspect.isclass):
                 if hasattr(clsmthd, "check"):
                     if clsmthd.check(gamestate, player).validity:
                         self.references["main_action"][name] = clsmthd
                         self.available_choices["action"].append(name)
 
-        logger.debug(f'Compiled ActionContext options for {player.faction}')
         return self.available_choices, self.references
 
+ 
+class SpawnWorkerSkillContext(BaseContext):
+    """Used by a player to decide what worker to spawn"""
+    def __init__(
+            self, 
+            gamestate: GameState, 
+            player: Player, 
+            agent: ag.Agent,
+            parent: int,
+            iterations: int = 1,
+            limitations: dict[str,list[str]] = {}
+        ) -> None:
+        super().__init__(gamestate, player, agent, parent)
+        self.decision_type = 'spawn_worker'
+        self.iterations = iterations
+        self.limitations = limitations
 
+    def compile_options(self, gamestate, player) -> tuple[dict[str, list], dict]:
+        """Checks which meeple are available to spawn from the unemployment area. 
+        Works by calling rules._WorkerSpawn.check on each potential candidate.
+        Not sure what goes in the references yet"""
+        self.available_choices =  {'worker': []}
 
+        # Limit current choice to the faction of previous choice
+        if self.limitations.get('faction', None) is None and len(self.decision_in_progress) > 0:
+            first_choice = self.decision_in_progress[0]
+            first_choice_faction = first_choice[0]
+            faction_limit = set(worker_types)
+            faction_limit.remove(first_choice_faction)
+            faction_limit = list(faction_limit)[0]
+            self.limitations['faction'] = faction_limit
 
-    # class __ActionContext(Context):
-    # """
-    # ActionContext is one of two primary decisions taken. 
-    # All other context windows cascade from here until a full move is made.
+        # Scan for candidates
+        for wt in worker_types:
+            if wt[0] in self.limitations.get('faction', []):
+                continue
+            if wt[1] in self.limitations.get('industry', []):
+                continue   
+            check = rules._WorkerSpawn.check(gamestate, gamestate.players[wt[0]], wt[1])
+            if check.validity:
+                self.available_choices['worker'].append(wt)
 
-    # Handles action decsisions
-    # - Contains context instance for action decision
-    # - Sets the action chain value (parent_seq)
-    # - Calls agent to choose
-    # - Initialises context for chosen action
-    # - Runs until turn is complete (recursive contexts inside 2 actions)
-    # """
-
-    # def __init__(self, gamestate: GameState, player: Player):
-    #     logger.debug('New ActionContext')
-    #     global d_chain
-    #     from training.postprocessing import d_chain
-
-    #     super().__init__(gamestate, player)
-    #     self.decision_type = "choose_action"
-    #     self.step = (1,2)
-    #     self.parent_name = ""
-
-    #     # Context Lifecycle
-    #     while self.step[0] <= self.step[1]:
-    #         if len(d_chain) != 0:
-    #             logger.warning("Decision chain is not empty at start of ActionContext run")
-    #         d_chain = []
-    #         self.compile_options(gamestate, player)
-    #         self._call(gamestate, player)
-    #         self._execute(gamestate, player)
-    #         self._reward(gamestate, player)
-            
-    # def _compile_options(self, gamestate: GameState, player: Player) -> None:
-    #     """
-    #     Takes the list of attributes from the Action classes. 
-    #     Looks for a 'check' method (which all actions should have). 
-    #     Runs the check and records the result. 
-    #     Classes with a valid check are appended to self.available_choices.
-    #     """
-    #     logger.debug("Compiling ActionContext options")
-
-    #     self.available_choices["action"] = []
-
-    #     # Determine what actions have already been taken
-    #     if len(self.decision_in_progress.keys()) > 0:
-    #         if self.decision_in_progress[str(self.step[0] - 1)] in self.references["free_action"]:
-    #             allowed_free = False
-    #             allowed_main = True
-    #         else:
-    #             allowed_free = True
-    #             allowed_main = False
-    #     else:
-    #         allowed_free = True
-    #         allowed_main = True
-
-    #     # Compile free actions from rules
-    #     if allowed_free:
-    #         self.references["free_action"] = {}
-    #         for name, clsmthd in inspect.getmembers(FreeAction, inspect.isclass):
-    #             if hasattr(clsmthd, "check"):
-    #                 if clsmthd.check(gamestate, player).validity:
-    #                     self.references["free_action"][name] = clsmthd
-    #                     self.available_choices["action"].append(name)
-
-    #         # Create a default option if only free action is available
-    #         if not allowed_main:
-    #             self.references["free_action"]['None'] = None
-    #             self.available_choices["action"].append("None")
-
-    #     # Compile main actions from rules
-    #     if allowed_main:
-    #         self.references["main_action"] = {}
-    #         for name, clsmthd in inspect.getmembers(MainAction, inspect.isclass):
-    #             if hasattr(clsmthd, "check"):
-    #                 if clsmthd.check(gamestate, player).validity:
-    #                     self.references["main_action"][name] = clsmthd
-    #                     self.available_choices["action"].append(name)
-
-    #     logger.debug(f'Compiled ActionContext options for {player.faction}')
-    #     return
-
-    # def _call(self, gamestate: GameState, player: Player) -> None:
-    #     """
-    #     - Activates the agent's call function 
-    #     - Updates self with response data
-    #     - Activate the relevent action's context function
-    #     - Increases step iterator
-    #     """
-
-    #     # Call the agent
-    #     logger.debug("ActionContext making call to agent")
-    #     call = ContextCall(
-    #         self.masked_state, self.seq, self.game_id, self.parent_seq, 
-    #         self.faction, self.agent_type, self.decision_in_progress, self.decision_type,
-    #         self.step, self.parent_name, self.available_choices
-    #     )
-    #     answer = player.agent.call(call)
-    #     logger.info(f"Action selected: {answer.answer["action"]}")
-
-    #     # Build refs from answer
-    #     action_name = answer.answer["action"]
-    #     action_method = None
-    #     if action_name != "None":
-    #         if len(self.references) == 0:
-    #             logger.warning("No references found in context window")
-    #         for action_type, name_method_dict in self.references.items():
-    #             if action_name in name_method_dict.keys():
-    #                 action_method = name_method_dict[action_name]
-    #                 break
-    #         if action_method is None:
-    #             raise Exception("Action not found in context references")
-
-    #     # Update self with response
-    #     self.decision_in_progress[str(self.step[0])] = answer.answer["action"]
-    #     self.call = call
-    #     self.answer = answer
-    #     self.action_method = action_method
-    #     self.action_type = "free_action" if action_name == "None" else action_type
-    #     self.action_name = action_name
-    #     self.step = (self.step[0] + 1, self.step[1])
-    #     return
-
-    # def _execute(self, gamestate: GameState, player: Player) -> None:
-    #     """Manages interactions with all top-level action classes"""
-    #     logger.debug("Executing ActionContext decision")        
-
-    #     # Handle 'None' free_action
-    #     if self.action_name == "None":
-    #         return
+        self.references = {cand:None for cand in self.available_choices['worker']}
+        return self.available_choices, self.references
         
-    #     # All other actions       
-    #     # Gather context if method exists
-    #     args = {}
-    #     for name, clsmthd in inspect.getmembers(self.action_method, inspect.isfunction):
-    #         if name == "context":
-    #             args = self.action_method.context(gamestate, player, self)
-    #             break
 
-    #     changes = self.action_method.resolve(gamestate, player, args)
-    #     logger.info(changes)
-    #     return
-
-    # def _reward(self, gamestate: GameState, player: Player) -> None:
-    #     """
-    #     Unique for Action/ElectionContexts:
-    #     - Defines the points for the whole action context decision chain
-    #     - Appends the chain to the log
-    #     - Clears the decision chain
-    #     """
-    #     logger.debug("Rewarding ActionContext decision")     
-    #     global d_chain
-    #     from training.postprocessing import dense_score, d_chain 
-
-    #     dense_score(d_chain, gamestate, player)
-    #     d_chain = []
-    #     return
         
-    # class SpawnedWorkerSkillContext(Context):
-    # """Used by a player to decide what worker to spawn"""
 
-    # def __init__(
-    #         self,
-    #         gamestate: GameState, 
-    #         player: Player,
-    #         parent_decision: str,
-    #         parent_seq: int,
-    #         total_steps: int
-    #     ) -> None:
-    #     logger.debug('New SpawnedWorkerSkillContext')
-    #     super().__init__(gamestate, player)
-    #     self.decision_type = "spawn_worker_skill"
-    #     self.step = (1,total_steps)
-    #     self.parent_name = parent_decision
-    #     self.parent_seq = parent_seq
-    #     self.selected_workers = []
 
-    #     # Context Lifecycle
-    #     while self.step[0] < self.step[1]:
-    #         self._compile_options(gamestate, player)
-    #         self._call(gamestate, player)
-    #     self._execute(gamestate, player)
+                
+    
 
-    # def _compile_options(self, gamestate: GameState, player: Player) -> None:
-    #     logger.debug("Compiling options for SpawnedWorkerSkillContext")
-
-    #     # Build skills references to limit options to one per industry
-    #     skills_dict = {}
-    #     for skill in industries.keys():
-    #         skills_dict[skill] = False
-
-    #     # Find an example worker of eack skill
-    #     options_dict = {}
-    #     for worker in gamestate.worker_pool[player.faction]:
-    #         if worker not in self.selected_workers and not skills_dict[worker.skill]:
-    #             options_dict[worker.skill] = worker # Keep reference of the real worker object
-    #             skills_dict[worker.skill] = True # So only one example of the skill is used
-
-    #     # Update internal references to manage agent's answer
-    #     self.references = options_dict
-
-    #     # Final list of strings for agent call
-    #     self.available_choices = {'worker_skill': list(self.references.keys())}
-    #     return
-
-    # def _call(self, gamestate: GameState, player: Player) -> None:
-
-    #     logger.debug(f"[{self.step[0]}/{self.step[1]}] SpawnedWorkerSkillContext making call to agent")
-    #     call = ContextCall(
-    #         self.masked_state, self.seq, self.game_id, self.parent_seq, 
-    #         self.faction, self.agent_type, self.decision_in_progress, self.decision_type,
-    #         self.step, self.parent_name, self.available_choices
-    #     )
-    #     answer = player.agent.call(call)
-
-    #     # Build refs from answer
-    #     worker_skill = answer.answer["worker_skill"]
-    #     logger.debug(f"Agent selected: {worker_skill}")
-    #     if worker_skill not in self.references.keys():
-    #         raise Exception("Agent selected a worker but no reference object exists in WorkerSpawnContext")
-
-    #     # Update self with response
-    #     self.decision_in_progress[str(self.step[0])] = worker_skill # for next call to agent
-    #     self.answer = answer # for saving data
-    #     self.selected_workers.append(self.references[worker_skill])
-    #     self.step = (self.step[0] + 1, self.step[1])
-
-    #     return
-
-    # def _execute(self, gamestate: GameState, player: Player) -> None:
-    #     """Iteratively calls the spawn worker rules base on decision_in_progress"""
-    #     logger.debug("Executing SpawnedWorkerSkillContext decision")
-
-    #     changes = []
-    #     for _, skill in self.decision_in_progress:
-    #         changes.append(_WorkerSpawn.resolve(gamestate, player, skill))
-
-    #     return
+    

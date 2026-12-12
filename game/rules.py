@@ -37,9 +37,7 @@ class _PointAssign:
     """
     Handles assigning points to players. Intermediate layer
     """
-    logger.debug("called PointAssign class")
-    from game.states import GameState, Player
-
+    
     @staticmethod
     def check(gamestate: GameState, player: Player, amount: int) -> CheckResponse:
         """
@@ -72,7 +70,7 @@ class _PointAssign:
         """
         logger.debug("PointAssign resolve called")
         # Confirm validity
-        check = PointAssign.check(gamestate, player, amount)
+        check = _PointAssign.check(gamestate, player, amount)
         if not check.validity:
             raise Exception("Invalid call to resolve transfer. Ensure validity check is being called prior and is working.")
 
@@ -90,7 +88,6 @@ class _MoneyTransfer:
     mandatory=False (optional):  block the transfer if sender can't afford it.
     mandatory=True:              auto-take a loan to cover the shortfall.
     """
-    logger.debug("called MoneyTransfer class")
     from game.states import Player
 
     @staticmethod
@@ -114,8 +111,6 @@ class _MoneyTransfer:
             params: list
             )
         """
-        logger.debug("MoneyTransfer check called")
-
 
         # Basic check flow
         if amount <= 0:
@@ -206,9 +201,8 @@ class _MoneyTransfer:
 class _WorkerSpawn:
     """
     Handles birthing workers from the pool to the unemployment area.
-    There is no room for ambiguity, it need to receive a class and skill to function.
+    There is no room for ambiguity, it needs to receive a class and skill to function.
     """
-    logger.debug("called WorkerSpawn class")
     from game.states import Player, GameState
 
     @staticmethod
@@ -254,7 +248,6 @@ class _WorkerSpawn:
         Only call this after check returns True, or risk an exception.
         All mutations happen here — never partially applied.
         """
-        logger.debug("WorkerSpawn resolve called")
 
         # Confirm validity
         check = _WorkerSpawn.check(gamestate, player, skill)
@@ -272,7 +265,7 @@ class _WorkerSpawn:
                 break
         # Add to unemployment area and update player's population
         gamestate.unemployed_workers[player.faction].append(worker) # type: ignore
-        changes.append('Worker added to unemployment area')
+        changes.append(f'{player.faction} {worker.skill} worker spawned in unemployment area')
 
         # Update player's population
         pop = player.population

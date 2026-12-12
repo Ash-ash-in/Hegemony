@@ -105,19 +105,7 @@ The training of the model will be handled by training.py (not yet implimented), 
 
 # To Do
 ### Now
-- Finish Neural Net Training Data Pipeline
-    - Decisions saving  both actions properly - DONE
-    - Decisions appends to existing file - DONE
-    - Masked gamestate blank in decisions log
-    - Fixed length for gamestate attributes
-    - End-game file
-    - Post-processing script
-        - Split per faction
-        - Assign rewards - <<<STARTED - 
-        - Backfill terminal reward
-    - Short term rewards
-    - Terminal rewards
-- Run Neural Net on test actions, based on optimising money, as POC
+- Build one decision triggered by actiondecision to test passing d_chains - replace existing test actions with fake agent call
 
 ### Soon
 - Bugfixes

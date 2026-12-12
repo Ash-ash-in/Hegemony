@@ -151,7 +151,6 @@ class ContextCall:
     decision_in_progress: list
     decision_type: str
     step: tuple
-    parent_name: str
     available_choices: dict
 
 @dataclass

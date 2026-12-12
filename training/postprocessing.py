@@ -13,6 +13,7 @@ def score_decision(chain: list[DecisionLogEntry],
     pre_state = chain[0].call["gamestate"]
 
     faction = player.faction
+    player = new_state.players[faction]
     pre_money = pre_state["PlayerData"][faction]["money"]
     pre_points = pre_state["PlayerData"][faction]["victory_points"]
     pre_loans = pre_state["PlayerData"][faction]["loans"]

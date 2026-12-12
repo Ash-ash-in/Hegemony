@@ -5,8 +5,9 @@ from game.agents import agent_refs
 from dataclasses import dataclass, field
 from game.assets.classes import Config
 from game.assets.references import faction_play_order, phases
-import game.rules as rules
-from game.context import ActionContext, MaskedState
+import game.rules as r
+from game import decisions as d
+from training import postprocessing as pp
 
 # ----- Setup Functions ----- #
 def setup_players(player_count: int) -> dict[str, Player]:
@@ -64,12 +65,11 @@ class Engine:
         # Validity Checks
         if config.player_count != len(config.agents.keys()):
             raise Exception("player_count and agents mismatch")
-        gamestate = setup_gamestate(config.player_count, config.agents, config.game_id)
+        gamestate = setup_gamestate(config.player_count, config.game_id)
         self.agents = setup_agents(config.agents, gamestate)
         return gamestate
 
-    @staticmethod
-    def start_position(gamestate: GameState): 
+    def start_position(self, gamestate: GameState): 
         """
         Sets up the board accoring the the rulebook, for a new game
         WARNING this modifies the GameState and Player objects in place!
@@ -79,39 +79,41 @@ class Engine:
         
 
         # Build player refs
-        for name, cls in gamestate.players.items():
-            if name == "Working Class":
-                working_class = cls
-            elif name == "Middle Class":
-                middle_class = cls
-            elif name == "Capitalists":
-                capitalists = cls
-            elif name == "State":
-                state = cls
-            else:
-                raise Exception("Unrecognised faction")
+        working_class = gamestate.players.get("Working Class")
+        if working_class is None:
+            raise TypeError("Working class failed to initialise")
+        capitalists = gamestate.players.get("Capitalists")
+        if capitalists is None:
+            raise TypeError("Capitalists failed to initialise")
+        state = gamestate.players.get("State")
+        if state is None:
+            raise TypeError("State failed to initialise")
+        if gamestate.player_count > 2:
+            middle_class = gamestate.players.get("Middle Class")
+            if middle_class is None:
+                raise TypeError("Middle class failed to initialise")
+
 
         ####################################
         ### TEMPORARY give everyone 120 ####
         logger.warning('Using temporary start position money')
         for name, inst in gamestate.players.items():
-            rules._MoneyTransfer.resolve(None, inst, 120, True)
+            r._MoneyTransfer.resolve(None, inst, 120, True)
         ### TEMPORARY give everyone 120 ####
         ####################################
 
         logger.debug("Founding starter companies")
         def hire_from_scratch(_companyslot, _faction) -> None:
             """Handy tool to spawn all workers for and staff a company"""
-            logger.debug("Hiring 'from scratch'")
             for i in range(len(_companyslot.company.worker_requirements)):
                 ref = _companyslot.company.worker_requirements[i]
                 if ref['skill'] == 'Any':
                     skill = 'Unskilled'
                 else:
                     skill = ref['skill']
-                rules._WorkerSpawn.resolve(gamestate, _faction, skill)
+                r._WorkerSpawn.resolve(gamestate, _faction, skill)
                 worker = gamestate.unemployed_workers[_faction.faction][-1]
-                rules._WorkerHire.resolve(gamestate, worker, _companyslot, i)
+                r._WorkerHire.resolve(gamestate, worker, _companyslot, i)
             return
 
         ### Found  Capitalist Companies ###
@@ -125,7 +127,7 @@ class Engine:
 
                 # Add company to market and found
                 gamestate.players['Capitalists']._market.append(company)
-                rules._CompanyFound.resolve(gamestate.players['Capitalists'], gamestate, company)
+                r._CompanyFound.resolve(gamestate.players['Capitalists'], gamestate, company)
                 founded_companies.append(company.name)
 
                 # Supermarket - always working class
@@ -137,7 +139,7 @@ class Engine:
                     if gamestate.player_count == 2:
                         hire_from_scratch(companyslot, working_class)
                     elif gamestate.player_count > 2:
-                        hire_from_scratch(companyslot, middle_class)
+                        hire_from_scratch(companyslot, gamestate.players["Middle Class"])
 
                 # College - only staffed when > 2 players
                 elif gamestate.player_count > 2 and company.name == 'College':
@@ -165,14 +167,14 @@ class Engine:
                 if company.name in ("Convenience Store", "Doctor's Office") and company.name not in founded_companies:
                     companyslot = gamestate.companies["Middle Class"][slotnum]
                     gamestate.players['Middle Class']._market.append(company)
-                    rules._CompanyFound.resolve(gamestate.players['Middle Class'], gamestate, company)
+                    r._CompanyFound.resolve(gamestate.players['Middle Class'], gamestate, company)
                     founded_companies.append(company.name)
 
                     # Hire
                     skill = company.worker_requirements[0]["skill"]
-                    rules._WorkerSpawn.resolve(gamestate, middle_class, skill)
+                    r._WorkerSpawn.resolve(gamestate, gamestate.players["Middle Class"], skill)
                     worker = gamestate.unemployed_workers['Middle Class'][-1]
-                    rules._WorkerHire.resolve(gamestate, worker, companyslot, 0)
+                    r._WorkerHire.resolve(gamestate, worker, companyslot, 0)
                     slotnum += 1
 
                 # Ignore
@@ -198,7 +200,7 @@ class Engine:
                 if company.name in ("Regional TV Station", "Public University", "Public Hospital") and company.name not in founded_companies:
                     companyslot = gamestate.companies["State"][slotnum]
                     gamestate.players['State']._market.append(company)
-                    rules._CompanyFound.resolve(gamestate.players['State'], gamestate, company)
+                    r._CompanyFound.resolve(gamestate.players['State'], gamestate, company)
                     founded_companies.append(company.name)
 
                     # Hire
@@ -213,12 +215,13 @@ class Engine:
                     # The removal happens when checked_companies replaces the pool in gamestate
 
             elif gamestate.player_count > 2:
+                middle_class = gamestate.players["Middle Class"]
 
                 # Found
                 if company.name in ("University Hospital", "Technical University", "National Public Broadcasting"):
                     companyslot = gamestate.companies["State"][slotnum]
                     gamestate.players['State']._market.append(company)
-                    rules._CompanyFound.resolve(gamestate.players['State'], gamestate, company)
+                    r._CompanyFound.resolve(gamestate.players['State'], gamestate, company)
                     founded_companies.append(company.name)
 
                     # Hire 
@@ -249,19 +252,24 @@ class Engine:
         ### Unemployed Worker Spawning ###
 
         # Working Class first worker
-        rules._WorkerSpawn.resolve(gamestate, working_class, 'Unskilled')
+        r._WorkerSpawn.resolve(gamestate, working_class, 'Unskilled')
 
         # Working Class immigration cards
-        rules.ImmigrationCardDraw.resolve(gamestate, working_class)
+        r.ImmigrationCardDraw.resolve(gamestate, working_class)
         if gamestate.player_count > 2:
-            rules.ImmigrationCardDraw.resolve(gamestate, working_class)
+            middle_class = gamestate.players["Middle Class"]
+            r.ImmigrationCardDraw.resolve(gamestate, working_class)
 
-            # Middle Class first worker
-            from game.context import SpawnedWorkerSkillContext
-            SpawnedWorkerSkillContext(gamestate, middle_class, "", len(decision_log), 1)
+            # Middle Class first worker decision
+            spawn = d.SpawnWorkerDecision(gamestate, middle_class, self.agents["Middle Class"], [], 0, 1)
+            gamestate, d_chain = spawn.run()
+            middle_class = gamestate.players["Middle Class"]
+            d_chain = pp.score_decision(d_chain, gamestate, middle_class)
+            pp.save_decision_log(d_chain)
+            
             # Middle Class immigration cards
-            rules.ImmigrationCardDraw.resolve(gamestate, middle_class)
-            rules.ImmigrationCardDraw.resolve(gamestate, middle_class)
+            r.ImmigrationCardDraw.resolve(gamestate, middle_class)
+            r.ImmigrationCardDraw.resolve(gamestate, middle_class)
 
         assert gamestate.corroborate_worker_count()
         logger.debug("All workers spawned and placed successfully")
@@ -280,15 +288,15 @@ class Engine:
         logger.info("Paying interest on any loans")
         for player in gamestate.players.values():
             for i in range(player.loans):
-                assert rules._MoneyTransfer.check(player, None, 5, True).validity == True
-                rules._MoneyTransfer.resolve(player, None, 5, True)
+                assert r._MoneyTransfer.check(player, None, 5, True).validity == True
+                r._MoneyTransfer.resolve(player, None, 5, True)
 
         return gamestate
     
 
     def action_phase(self, gamestate: GameState):
         """
-        Handles the process for calling the DecisionContext and sending commands downstream
+        Handles the process for calling the Decision/Context and sending commands downstream
         
         WARNING: This modifies GameState's 'turn', 'active_player', and 'free_action_taken' in place. 
         WARNING: This replaces the GameState based on ~decisions taken~
@@ -310,9 +318,13 @@ class Engine:
                 logger.info(f"\n{'#'*10} It's the {faction_name}'s turn {'#'*10}")
                 gamestate.active_player = faction_name
                 player = gamestate.players[faction_name]
+                agent = self.agents[faction_name]
 
                 # Run the action
-                ActionContext(gamestate, player)
+                action = d.ActionDecision(gamestate, player, agent, [], None)
+                gamestate, d_chain = action.run()
+                d_chain = pp.score_decision(d_chain, gamestate, player)
+                pp.save_decision_log(d_chain)
 
         return gamestate
 
@@ -374,9 +386,6 @@ class Engine:
                 elif phase == phases[4]:
                     logger.info(f"\n{'#'*20} SCORING PHASE {'#'*20}")
                     gamestate = self.scoring_phase(gamestate)
-
-        # Save final gamestate for reward post-processing
-        self.final_gamestate = MaskedState(gamestate, gamestate.players[gamestate.active_player])
 
         # Final scoring
         gamestate = self.endgame_scoring(gamestate)
