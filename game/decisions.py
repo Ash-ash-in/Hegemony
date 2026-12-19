@@ -22,12 +22,12 @@ import logging
 logger = logging.getLogger(__name__)
 
 from copy import deepcopy
-import inspect
 from abc import ABC, abstractmethod
 from typing import ClassVar # Create attributes that can't be overwritten
 
 import game.context as ctx
-from game import rules
+from game import rules as r
+from game import actions as act
 import game.agents as ag
 import game.assets.messages as msg
 from game.assets.references import industries, factions_with_population
@@ -234,7 +234,7 @@ class SpawnWorkerDecision(Decision):
             player: Player, 
             agent: ag.Agent, 
             d_chain: list, 
-            parent: int,
+            parent: int | None,
             iterations: int = 1,
             limitations: dict[str,list[str]] = {}
             ) -> None:
@@ -267,5 +267,27 @@ class SpawnWorkerDecision(Decision):
             ) -> tuple[GameState, list]:
         faction = answer.answer['worker'][0]
         skill = answer.answer['worker'][1]
-        result = rules._WorkerSpawn.resolve(gamestate, gamestate.players[faction], skill)
+        result = r._WorkerSpawn.resolve(gamestate, gamestate.players[faction], skill)
+        return gamestate, d_chain
+
+class Test1Decision(Decision):
+    def __init__(self, gamestate: GameState, player: Player, agent: ag.Agent, d_chain: list, parent: int | None) -> None:
+        super().__init__(gamestate, player, agent, d_chain, parent)
+
+    key = "Test1"
+    Context = ctx.Test1Context
+
+    def _execute(self, gamestate: GameState, player: Player, agent: ag.Agent, d_chain: list, parent: int, answer: msg.AgentAnswer) -> tuple[GameState, list]:
+        act.MainAction.TestAction1.resolve(gamestate, player)
+        return gamestate, d_chain
+
+class Test2Decision(Decision):
+    def __init__(self, gamestate: GameState, player: Player, agent: ag.Agent, d_chain: list, parent: int | None) -> None:
+        super().__init__(gamestate, player, agent, d_chain, parent)
+
+    key = "Test2"
+    Context = ctx.Test2Context
+
+    def _execute(self, gamestate: GameState, player: Player, agent: ag.Agent, d_chain: list, parent: int, answer: msg.AgentAnswer) -> tuple[GameState, list]:
+        act.MainAction.TestAction2.resolve(gamestate, player)
         return gamestate, d_chain

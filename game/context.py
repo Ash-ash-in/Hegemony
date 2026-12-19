@@ -38,7 +38,8 @@ import inspect
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
-from game import rules
+from game import rules as r
+from game import actions as act
 from game import agents as ag
 from game.assets.references import worker_types
 from game.assets.messages import MaskedState, ContextCall
@@ -157,7 +158,7 @@ class ActionContext(BaseContext):
         # Compile free actions from rules
         if allowed_free:
             self.references["free_action"] = {}
-            for name, clsmthd in inspect.getmembers(rules.FreeAction, inspect.isclass):
+            for name, clsmthd in inspect.getmembers(act.FreeAction, inspect.isclass):
                 if hasattr(clsmthd, "check"):
                     if clsmthd.check(gamestate, player).validity:
                         self.references["free_action"][name] = clsmthd
@@ -171,7 +172,7 @@ class ActionContext(BaseContext):
         # Compile main actions from rules
         if allowed_main:
             self.references["main_action"] = {}
-            for name, clsmthd in inspect.getmembers(rules.MainAction, inspect.isclass):
+            for name, clsmthd in inspect.getmembers(act.MainAction, inspect.isclass):
                 if hasattr(clsmthd, "check"):
                     if clsmthd.check(gamestate, player).validity:
                         self.references["main_action"][name] = clsmthd
@@ -217,7 +218,7 @@ class SpawnWorkerSkillContext(BaseContext):
                 continue
             if wt[1] in self.limitations.get('industry', []):
                 continue   
-            check = rules._WorkerSpawn.check(gamestate, gamestate.players[wt[0]], wt[1])
+            check = r._WorkerSpawn.check(gamestate, gamestate.players[wt[0]], wt[1])
             if check.validity:
                 self.available_choices['worker'].append(wt)
 
@@ -225,8 +226,19 @@ class SpawnWorkerSkillContext(BaseContext):
         return self.available_choices, self.references
         
 
-        
+class Test1Context(BaseContext):
+    def __init__(self, gamestate: GameState, player: Player, agent, parent: int | None, **kwargs):
+        super().__init__(gamestate, player, agent, parent, **kwargs)
 
+    def compile_options(self, gamestate, player) -> tuple[dict[str, list], dict]:
+        return ({"Test1":["test1"]}, {})
+
+class Test2Context(BaseContext):
+    def __init__(self, gamestate: GameState, player: Player, agent, parent: int | None, **kwargs):
+        super().__init__(gamestate, player, agent, parent, **kwargs)
+
+    def compile_options(self, gamestate, player) -> tuple[dict[str, list], dict]:
+        return ({"Test2":["test2"]}, {})
 
                 
     

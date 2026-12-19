@@ -196,3 +196,27 @@ class DecisionLogEntry:
 
     def assign_reward(self, value: int) -> None:
         self.reward = value
+
+# Rule Interaction Classes
+@dataclass
+class CheckResponse:
+    """
+    Contains the validity of an action, and the reason why if False
+
+    # Attributes:
+    validity: bool
+    tooltip: str
+    """
+    validity: bool
+    tooltip: str
+
+@dataclass
+class ActionResult:
+    """
+    Ensures uniformatiy of the text response from a sequence of actions
+
+    # Attributes
+    state_changes[list[str]]
+    """
+    state_changes: list[str] # Details of all changes for UI
+    

@@ -3,30 +3,8 @@ logger = logging.getLogger(__name__)
 
 from dataclasses import dataclass
 from game.states import GameState, Player, WorkingClass, MiddleClass
+from game.assets.messages import CheckResponse, ActionResult
 
-# Rule Interaction Classes
-@dataclass
-class CheckResponse:
-    """
-    Contains the validity of an action, and the reason why if False
-
-    # Attributes:
-    validity: bool
-    tooltip: str
-    """
-    validity: bool
-    tooltip: str
-
-@dataclass
-class ActionResult:
-    """
-    Ensures uniformatiy of the text response from a sequence of actions
-
-    # Attributes
-    state_changes[list[str]]
-    """
-    state_changes: list[str] # Details of all changes for UI
-    
 ###################### Simple Rule Layer ####################################
 ### These rules do not handle any decsiion making ###
 ### They are the final layer of confirmation before affecting player/gamestates ###
@@ -258,11 +236,14 @@ class _WorkerSpawn:
         changes = []
 
         # Find the worker and remove from pool
+        worker = None
         for candidate in gamestate.worker_pool[player.faction]:
             if candidate.skill == skill:
                 worker = candidate
                 gamestate.worker_pool[player.faction].remove(worker)
                 break
+        if worker is None:
+            raise TypeError("worker not found and _WorkerSpawn.check failed to detect")
         # Add to unemployment area and update player's population
         gamestate.unemployed_workers[player.faction].append(worker) # type: ignore
         changes.append(f'{player.faction} {worker.skill} worker spawned in unemployment area')
@@ -456,6 +437,7 @@ class _CompanyFound:
         # Execute
 
         # Point to slot
+        slot = None
         slotnum = 'x'
         for i in range(len(gamestate.companies[player.faction])):
             if gamestate.companies[player.faction][i].company is None:
@@ -464,6 +446,8 @@ class _CompanyFound:
                 break
         if slotnum == 'x':
             raise Exception("Company slot could not be found, but check already passed.")
+        if slot is None:
+            raise TypeError("company slot not found, _CompanyFound.check() failed to detect")
 
         # Remove card from market
         player._remove_company_from_market(company)
@@ -505,7 +489,7 @@ class ImmigrationCardDraw:
         return CheckResponse(True, "")
     
     @staticmethod
-    def resolve(gamestate: GameState, player: Player):
+    def resolve(gamestate: GameState, player: WorkingClass | MiddleClass):
         logger.debug("Called ImmigrationCardDraw.resolve")
         check = ImmigrationCardDraw.check(gamestate, player)
         if not check.validity:
@@ -535,14 +519,18 @@ class ImmigrationCardDraw:
 
             if skill == 'Unskilled':
                 # Request to agent
-                from game.context import SpawnedWorkerSkillContext
-                SpawnedWorkerSkillContext(gamestate, player, "", 1)
+                from game.decisions import SpawnWorkerDecision
+                from training import postprocessing as pp
+                decision = SpawnWorkerDecision(gamestate, player, "agent_ref", [], None, 1, {'faction':[player.faction]})
+                gamestate, d_chain = decision.run()
+                d_chain = pp.score_decision(d_chain, gamestate, player)
+                pp.save_decision_log(d_chain)
             else:
                 skill = 'Unskilled'
             # Now handling the alternative skill
             check = _WorkerSpawn.check(gamestate, player, skill)
             if not check.validity:
-                raise Exception(f"{skill} worker was returned by SpawnedWorkerSkillContext, but check could not be validated")
+                raise Exception(f"{skill} worker was returned by SpawnWorkerSkillDecision, but check could not be validated")
 
         # Spawn the worker
         inner_response = _WorkerSpawn.resolve(gamestate, player, skill)
@@ -550,127 +538,3 @@ class ImmigrationCardDraw:
         return ActionResult(changes)
 
     
-####################### Action Rules Layer ################################
-
-@dataclass    
-class FreeAction:
-    """
-    Used by the DecisionContext to create a list of possible actions, which it will check for validity
-
-    Args
-        player: Player instance
-
-    Returns
-        dict (name: (classmethod, checkresponse)
-    """
-    logger.debug("called FreeAction class")
-    
-    @dataclass
-    class RepayLoan:
-        logger.debug("called RepayLoan subclass")
-
-        @staticmethod
-        def context(gamestate: GameState, player: Player, parent) -> dict:
-            """Builds the args for a successful call 
-            These are made with the context layer for complex decisions 
-            Otherwise a blank dictionary is returned""" 
-            from game.context import Context
-            if not isinstance(parent, Context):
-                raise Exception("parent arg must be a Context instance")
-            return {}
-
-        @staticmethod
-        def check(gamestate: GameState, player: Player, args: dict = {}) -> CheckResponse:
-            logger.debug('RepayLoan check called')
-
-            # This has a simple intermediate step, so call that 
-            return _LoanRemove.check(player)
-
-        @staticmethod
-        def resolve(gamestate: GameState, player: Player, args: dict = {}) -> ActionResult:
-            logger.debug('ReplayLoan resolve called')
-
-            # Confirm validity
-            check = FreeAction.RepayLoan.check(gamestate, player, args)
-            if not check.validity:
-                raise Exception("Invalid call to resolve loan repayment. Ensure validity check is being called prior and is working.")
-
-            # This has a simple intermediate step, so call that 
-            return _LoanRemove.resolve(player)
-
-@dataclass
-class MainAction:
-    logger.debug("called MainAction class")
-
-    @dataclass
-    class TestAction1:
-        """
-        Sends 30 quid to the player. Don't forget to remove before training begins!
-        """
-
-        @staticmethod
-        def context(gamestate: GameState, player: Player, parent) -> dict:
-            """Builds the args for a successful call 
-            These are made with the context layer for complex decisions 
-            Otherwise a blank dictionary is returned""" 
-            from game.context import Context
-            if not isinstance(parent, Context):
-                raise Exception("parent arg must be a Context instance")
-            return {}
-
-        @staticmethod
-        def check(gamestate: GameState, player: Player, args: dict = {}) -> CheckResponse:
-            logger.warning('Called MainAction.TestAction1.check()')
-            check = _MoneyTransfer.check(None, player, 30, False)
-            if not check.validity:
-                return CheckResponse(False, f"Money check failed: {check.tooltip}")
-            return CheckResponse(True, '')
-        
-        @staticmethod
-        def resolve(gamestate: GameState, player: Player, args: dict = {}) -> ActionResult:
-            logger.warning('Called MainAction.TestAction1.resolve()')
-
-            # Validity
-            check = MainAction.TestAction1.check(gamestate, player, args)
-            if not check.validity:
-                raise Exception('Check failed when calling resolve')
-            
-            # Resolve
-            result = _MoneyTransfer.resolve(None, player, 30, False)
-            return ActionResult(result.state_changes)
-
-    @dataclass
-    class TestAction2:
-        """
-        Adds a loan to a player. Don't forget to remove before training begins!
-        """
-
-        @staticmethod
-        def context(gamestate: GameState, player: Player, parent) -> dict:
-            """Builds the args for a successful call 
-            These are made with the context layer for complex decisions 
-            Otherwise a blank dictionary is returned""" 
-            from game.context import Context
-            if not isinstance(parent, Context):
-                raise Exception("parent arg must be a Context instance")
-            return {}
-
-        @staticmethod
-        def check(gamestate: GameState, player: Player, args: dict = {}) -> CheckResponse:
-            logger.warning('Called MainAction.TestAction2.check()')
-            return CheckResponse(True, '')
-        
-        @staticmethod
-        def resolve(gamestate: GameState, player: Player, args: dict = {}) -> ActionResult:
-            logger.warning('Called MainAction.TestAction2.resolve()')
-
-            # Validity
-            check = MainAction.TestAction2.check(gamestate, player, args)
-            if not check.validity:
-                raise Exception('Check failed when calling resolve')
-            
-            # Resolve
-            player._take_loan()
-            logger.info(f"{player.faction} took a loan.")
-            state_changes = [f"{player.faction} took a loan."]
-            return ActionResult(state_changes)

@@ -105,13 +105,23 @@ The training of the model will be handled by training.py (not yet implimented), 
 
 # To Do
 ### Now
-- Build one decision triggered by actiondecision to test passing d_chains - replace existing test actions with fake agent call
+- Build one decision triggered by actiondecision to test passing d_chains - actiondecision still scans rules, not actions module
+- fix rules - they don't need to create contexts any more, but do they handle decisions? eg. immigration card special decision - imigration card should return "needs decision upstream, let engine handle
+- we should always copy and return gamestate and player rather than modifying in place. Old code needs reworking
+
+Actions vs Rules:
+- Actions are major decisions that usually check several rules
+- All actions have static limitations such as faction
+- Flexible limitations come after, checking each relevant rule with a wide net - if any combination of rules allows the whole thing to pass, it is included in compile_options
+- Rule checks exist in the action, not the decision
+- Actions call rules, never the other way
+- Actions are responsible for orchestrating rules, rules should never check other rules
+- Action handles the resolve? Check if these can be removed from the rules completely
+- Rules should just exist to check the legitimacy of certain conditions, and should be able to take specific and broad limitations
 
 ### Soon
 - Bugfixes
-    - game.engine INFO log always records player money as 0 - DONE
     - NPC state has its own influence
-    - Action phase is only recording one decision in output json - DONE
     - Phase is always "Preparation" in decision log
 - Engine
     - Prep Phase
