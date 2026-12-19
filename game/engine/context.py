@@ -40,7 +40,7 @@ from abc import ABC, abstractmethod
 
 from game import rules as r
 from game import actions as act
-from game import agents as ag
+from game.assets.agents import agents as ag
 from game.assets.references import worker_types
 from game.assets.messages import MaskedState, ContextCall
 from game.states import GameState, Player

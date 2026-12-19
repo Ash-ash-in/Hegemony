@@ -28,7 +28,7 @@ from typing import ClassVar # Create attributes that can't be overwritten
 import game.context as ctx
 from game import rules as r
 from game import actions as act
-import game.agents as ag
+import game.assets.agents.agents as ag
 import game.assets.messages as msg
 from game.assets.references import industries, factions_with_population
 from game.states import GameState, Player

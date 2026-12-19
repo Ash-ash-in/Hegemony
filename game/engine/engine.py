@@ -1,7 +1,7 @@
 import logging
 logger = logging.getLogger(__name__)
 from game.states import GameState, Player, WorkingClass, MiddleClass, Capitalists, PlayerState, NPCState
-from game.agents import agent_refs
+from game.assets.agents.agents import agent_refs
 from dataclasses import dataclass, field
 from game.assets.classes import Config
 from game.assets.references import faction_play_order, phases
