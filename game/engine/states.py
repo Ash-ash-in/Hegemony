@@ -2,6 +2,10 @@ import logging
 logger = logging.getLogger(__name__)
 from dataclasses import dataclass, field
 
+class ClassMethodError(Exception):
+    def __init__(self, text):
+        super.__init__(f"Rules layer attempted an impossible action: {text}")
+
 @dataclass
 class CompanySlot:
     """
@@ -136,61 +140,51 @@ class Player():
     def to_dict(self) -> dict:
         return {k.lstrip('_'): v for k, v in vars(self).items()}
 
-    def _add_victory_points(self, points):
-        '''This will add or subtract points from the player.
-        If subtracting more than they have, value is set to 0'''
-        logger.debug(f"{self._faction} _add_victory_points({points})")
+    def add_victory_points(self, points):
+        """This will add or subtract points from the player.
+        If subtracting more than they have, value is set to 0 without failing"""
+
         if points < 0 and self._victory_points < -1 * points:
             self._victory_points = 0
         else:
             self._victory_points += points
-        return
+        return f"Changed {self.faction}'s victory points by {points}.\nCurrent points: {self._victory_points}"
 
-    def _add_money(self, amount):
-        logger.debug(f"{self._faction} _add_money({amount})")
+    def add_money(self, amount):
         self._money += amount
-        logger.debug(f"{self._faction} money: {self._money}")
+        return f"Added ${amount} to {self._faction}. \nNew total: {self._money}"
         
-    def _take_loan(self):
-        logger.debug(f"{self._faction} _take_loan()")
+    def add_loan(self):
         self._loans += 1
-        self._money += 50
-        logger.debug(f"{self._faction} money: {self.money}")
-        logger.debug(f"{self._faction} total loans: {self._loans}")
-
-    def _repay_loan(self):
-        logger.debug(f"{self._faction} _remove_loan()")
+        return f"Added loan to {self._faction}. \nTotal loans: {self._loans}"
+    
+    def remove_loan(self):
+        if self._loans > 1:
+            raise ClassMethodError("No loans to remove. Player class method failure - check relevant rule")
         self._loans -= 1
-        self._money -= 50
-        logger.debug(f"{self._faction} money: {self._money}")
-        logger.debug(f"{self._faction} remaining loans: {self._loans}")
+        return f"Removed loan from {self._faction}. \nRemaining loans: {self._loans}"
 
-    def _add_company_to_market(self, card: Company):
-        logger.debug(f"{self._faction} drawing company cards")
+    def add_company_to_market(self, card: Company):
+        if card.faction != self.faction:
+            raise ClassMethodError(f"Company does not belong to {self.faction}. Player class method failure.")
         self._market.append(card)
-        logger.debug(f"{self._faction} companies: {len(self._market)}")
+        return f"Added company to {self._faction}'s market. \nMarket size: {len(self._market)}"
 
-    def _remove_company_from_market(self, card: Company):
-        logger.debug(f"{self.faction} removing a company card")
+    def remove_company_from_market(self, card: Company):
+        if card not in self._market:
+            raise ClassMethodError(f"Company not in {self.faction}'s market")
         self._market.remove(card)
-        logger.debug(f"{self._faction} companies in market: {len(self._market)}")
+        return f"Removed {card.name} from {self._faction}'s market. \nRemaining market size: {len(self._market)}"
 
 class WorkingClass(Player):
-    def __init__(
-            self,
-            faction: str = "Working Class"
-        ):
-        logger.debug("Creating Working Class")
-        super().__init__(            
-                faction
-            )
+    def __init__(self,faction: str = "Working Class"):
+        super().__init__(faction)
         self._population_track = 0
         self._prosperity = 0
         self._population = self._update_population()
         self._strike_tokens = 7
         
     ### Attributes ###
-
     @property
     def population(self) -> int:
         return self._population
@@ -204,10 +198,8 @@ class WorkingClass(Player):
     def strike_tokens(self) -> int:
         return self._strike_tokens  
 
-    ### Modification Methods ###
-        
+    ### Internal Methods ###
     def _update_population(self):
-        logger.debug("Called WorkingClass _update_population")
         if self._population_track < 30 and self._population_track > 9:
             population = self._population_track // 3
         elif self._population_track >= 30:
@@ -215,44 +207,47 @@ class WorkingClass(Player):
         else:
             population = 3
         return population
-        
-    def _add_prosperity(self):
-        logger.debug("Called WorkingClass _add_prosperity")
+
+    ### External Methods ###
+    def add_prosperity(self):
+        """Increases prosperity by 1. Does not fail if prosperity is at 10"""
         if self._prosperity == 10:
             return
         self._prosperity += 1
-        return
+        return  f"Increased {self._faction}'s prosperity.\nProsperity: {self._prosperity}"
         
-    def _remove_prosperity(self):
-        logger.debug("Called WorkingClass _remove_prosperity")
-        if self._prosperity == 0:
-            return
-        self._prosperity -= 1
-        return
+    def remove_prosperity(self):
+        """Reduces prosperity by 1. Does not fail if prosperity is at 0"""
+        if self._prosperity > 0:
+            self._prosperity -= 1
+        return  f"Reduced {self._faction}'s prosperity.\nProsperity: {self._prosperity}"
     
-    def _add_population(self):
-        logger.debug("Called WorkingClass _add_population")
+    def add_population(self):
         self._population_track += 1
+        old_pop = self._population
         self._update_population()
-        return
+        if old_pop != self._population:
+            suffix = "Population increased to"
+        else:
+            suffix = "Population remains at"
+        return f"Added 1 to {self.faction} population track.\n{suffix} {self._population}"
     
-    def _remove_population(self):
-        logger.debug("Called WorkingClass _remove_population")
+    def remove_population(self):
         if self._population_track == 0:
-            raise Exception('Population already at 0')
+            raise ClassMethodError('Population already at 0')
         self._population_track -= 1
+        old_pop = self._population        
         self._update_population()
-        return
+        if old_pop != self._population:
+            suffix = "Population decreased to"
+        else:
+            suffix = "Population remains at"
+        return f"Removed 1 from {self.faction} population track.\n{suffix} {self._population}"
+
 
 class MiddleClass(Player):
-    def __init__(
-            self,
-            faction: str = "Middle Class"
-        ):
-        logger.debug("Creating Middle Class")
-        super().__init__(            
-                faction
-            )
+    def __init__(self, faction: str = "Middle Class"):
+        super().__init__(faction)
         self._population_track = 0
         self._population = self._update_population()
         self._prosperity_track = 0
@@ -266,7 +261,6 @@ class MiddleClass(Player):
         self._storages = 0 # Extra Storages
 
     ### Attributes ###
-
     @property
     def population(self) -> int:
         return self._population
@@ -298,10 +292,8 @@ class MiddleClass(Player):
     def storages(self) -> int:
         return self._storages
     
-    ### Methods ###
-
+    ### Internal Methods ###
     def _update_population(self):
-        logger.debug("Called MiddleClass _update_population")
         if self._population_track < 30 and self._population_track > 9:
             population = self._population_track // 3
         elif self._population_track >= 30:
@@ -309,9 +301,9 @@ class MiddleClass(Player):
         else:
             population = 3
         return population
-    
-    def _add_population(self):
-        logger.debug("Called MiddleClass _add_population")
+
+    ### External Methods ###
+    def add_population(self):
         self._population_track += 1
         self._update_population()
         return
