@@ -1,72 +1,46 @@
 import logging
 logger = logging.getLogger(__name__)
-from game.states import GameState, Player, WorkingClass, MiddleClass, Capitalists, PlayerState, NPCState
-from game.assets.agents.agents import agent_refs
 from dataclasses import dataclass, field
+
+from game.states.gamestate import GameState
+from game.engine.setup import setup_gamestate
+from game.agents.agents import agent_refs
 from game.assets.classes import Config
 from game.assets.references import faction_play_order, phases
-import game.rules as r
-from game import decisions as d
-from training import postprocessing as pp
+import game.engine.rules as r
+import game.engine.decisions as d
+import game.engine.data_capture as dc
 
 # ----- Setup Functions ----- #
-def setup_players(player_count: int) -> dict[str, Player]:
-    if player_count < 2 or player_count > 4:
-        raise Exception('player count must be between 2 and 4')
-    
-    players = {}
-    players["Working Class"] = WorkingClass()
-    if player_count == 2:
-        players["Capitalists"] = Capitalists()
-    else:
-        players["Middle Class"] = MiddleClass()
-        players['Capitalists'] = Capitalists()
-    if player_count == 4:
-        players["State"] = PlayerState()
-    else:
-        players["State"] = NPCState()
-    return players
 
-
-def setup_gamestate(player_count: int, game_id: str) -> GameState:
-    # Setup Players
-    logger.debug("Setting up players within gamestate setup")
-    players = setup_players(player_count)
-    # Setup GameState
-    gamestate = GameState(
-            players,
-            player_count,
-            game_id
-        )
-    return gamestate
-
-
-def setup_agents(faction_agents: dict, gamestate: GameState) -> dict:
-    """
-    Creates the agent instances according to those defined in the dictionary passed.
-    Agents can be found in the engine, or in the player objects
-    This modifies the engine and players in-place
-    """
-    agent_references = {}
-    for faction, agent_name in faction_agents.items():
-        if faction not in faction_play_order:
-            raise Exception(f"{faction} not recognised")
-        if agent_name not in agent_refs.keys():
-            raise Exception(f"{agent_name} not recognised")
-        faction_instance = gamestate.players[faction]
-        agent_references[faction] = agent_refs[agent_name](faction_instance)
-        faction_instance.agent = agent_references[faction]
-    return agent_references
 
 # ----- Engine Class ----- #
 class Engine:
+
+    def setup_agents(self, faction_agents: dict, gamestate: GameState) -> dict:
+        """
+        Creates the agent instances according to those defined in the dictionary passed.
+        Agents can be found in the engine, or in the player objects
+        This modifies the engine and players in-place
+        """
+        agent_references = {}
+        for faction, agent_name in faction_agents.items():
+            if faction not in faction_play_order:
+                raise Exception(f"{faction} not recognised")
+            if agent_name not in agent_refs.keys():
+                raise Exception(f"{agent_name} not recognised")
+            faction_instance = gamestate.players.fetch(faction)
+            agent_references[faction] = agent_refs[agent_name](faction_instance)
+            faction_instance.agent = agent_references[faction]
+        return agent_references
+
     def engine_startup(self, config) -> GameState:
         """Runs all the engine setup functions"""
         # Validity Checks
         if config.player_count != len(config.agents.keys()):
             raise Exception("player_count and agents mismatch")
-        gamestate = setup_gamestate(config.player_count, config.game_id)
-        self.agents = setup_agents(config.agents, gamestate)
+        gamestate = setup_gamestate(config.game_id, config.player_count)
+        self.agents = self.setup_agents(config.agents, gamestate)
         return gamestate
 
     def start_position(self, gamestate: GameState): 
@@ -75,21 +49,18 @@ class Engine:
         WARNING this modifies the GameState and Player objects in place!
         Only use this in a brand new game.
         """
-        logger.debug('Called Engine.start_position')
-        
-
         # Build player refs
-        working_class = gamestate.players.get("Working Class")
+        working_class = gamestate.players.fetch("Working Class")
         if working_class is None:
             raise TypeError("Working class failed to initialise")
-        capitalists = gamestate.players.get("Capitalists")
+        capitalists = gamestate.players.fetch("Capitalists")
         if capitalists is None:
             raise TypeError("Capitalists failed to initialise")
-        state = gamestate.players.get("State")
+        state = gamestate.players.fetch("State")
         if state is None:
             raise TypeError("State failed to initialise")
-        if gamestate.player_count > 2:
-            middle_class = gamestate.players.get("Middle Class")
+        if gamestate.metadata.player_count > 2:
+            middle_class = gamestate.players.fetch("Middle Class")
             if middle_class is None:
                 raise TypeError("Middle class failed to initialise")
 
@@ -264,8 +235,8 @@ class Engine:
             spawn = d.SpawnWorkerDecision(gamestate, middle_class, self.agents["Middle Class"], [], 0, 1)
             gamestate, d_chain = spawn.run()
             middle_class = gamestate.players["Middle Class"]
-            d_chain = pp.score_decision(d_chain, gamestate, middle_class)
-            pp.save_decision_log(d_chain)
+            d_chain = dc.score_decision(d_chain, gamestate, middle_class)
+            dc.save_decision_log(d_chain)
             
             # Middle Class immigration cards
             r.ImmigrationCardDraw.resolve(gamestate, middle_class)
@@ -323,8 +294,8 @@ class Engine:
                 # Run the action
                 action = d.ActionDecision(gamestate, player, agent, [], None)
                 gamestate, d_chain = action.run()
-                d_chain = pp.score_decision(d_chain, gamestate, player)
-                pp.save_decision_log(d_chain)
+                d_chain = dc.score_decision(d_chain, gamestate, player)
+                dc.save_decision_log(d_chain)
 
         return gamestate
 

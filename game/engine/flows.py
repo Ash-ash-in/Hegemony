@@ -3,8 +3,9 @@ import logging
 logger = logging.getLogger(__name__)
 import inspect
 
-from game import rules as r
-from game.states import GameState, Player, WorkingClass, MiddleClass
+from game.engine import rules as r
+from game.states.gamestate import GameState
+from game.states.players import Player, WorkingClass, MiddleClass
 from game.assets.messages import CheckResponse, ActionResult
 
 

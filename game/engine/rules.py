@@ -2,31 +2,38 @@ import logging
 logger = logging.getLogger(__name__)
 from dataclasses import dataclass
 
-from game.states import GameState, Player, WorkingClass, MiddleClass, CompanySlot
-from game.assets.messages import CheckResponse, ActionResult
+from game.states.players import Player, WorkingClass, MiddleClass, Capitalists, CompanySlot
+from game.states.gamestate import GameState
+from game.assets.messages import ActionResult
 from game.assets import references as refs
 from game.assets import classes as c
+from game.assets.helpers import positive
 
 class CheckException(Exception):
     def __init__(self):
-        super.__init__("Rules check failed when attempting to resolve")
-
+        super().__init__("Rules check failed when attempting to resolve")
 
 @dataclass
-class _PointAssign:
+class CheckResponse:
+    """Contains all the information that would allow an agent to successfully complete this action"""
+    validity: bool
+    tooltip: str
+
+@dataclass
+class PointAssign:
     """Handles positive and negative adjustment in victory points"""
 
     @staticmethod
     def check(gamestate: GameState, player: Player, amount: int) -> CheckResponse:
         # Basic check flow
         if refs.faction_instantiate_order.index(player.faction) > gamestate.player_count - 1:
-            return ValueError('Only active players in the game can receive points')
+            raise ValueError('Only active players in the game can receive points')
         return CheckResponse(True, '')
 
     @staticmethod
     def resolve(gamestate: GameState, player: Player, amount: int) -> ActionResult:
         # Confirm validity
-        check = _PointAssign.check(gamestate, player, amount)
+        check = PointAssign.check(gamestate, player, amount)
         if not check.validity:
             raise CheckException()
         # Execute
@@ -36,117 +43,72 @@ class _PointAssign:
 
 
 @dataclass
-class _PayBankRvn:
+class PayBank:
 
     @staticmethod
-    def check(payer: Player, amount: int) -> CheckResponse:
+    def check(payer: Player, amount: int, cap_first: bool = False) -> CheckResponse:
          # Basic check flow
-        if amount <= 0:
-            raise ValueError("Amount must be positive")
+        positive(amount)
         if payer.money < amount:
             # For senders with insufficient funds:
             return CheckResponse(False, f"Cannot afford to pay ${amount}. {payer.faction} has ${payer.money}")      
         return CheckResponse(True, "")
 
     @staticmethod
-    def resolve(payer: Player, amount: int) -> ActionResult:
+    def resolve(payer: Player, amount: int, cap_first: bool = False) -> ActionResult:
         # Confirm validity
-        check = _MoneyTransfer.check(payer,amount)
+        check = PayBank.check(payer,amount, cap_first)
         if not check.validity:
             raise CheckException()
         # Execute
-        log = [payer.remove_money(amount)]
-        logger.info(*log)
-        return ActionResult(log)
-
-
-@dataclass
-class _PayBankCap:
-    @staticmethod
-    def check(payer: Player, amount: int) -> CheckResponse:
-         # Basic check flow
-        if amount <= 0:
-            raise ValueError("Amount must be positive")
-        if payer.money < amount:
-            # For senders with insufficient funds:
-            return CheckResponse(False, f"Cannot afford to pay ${amount}. {payer.faction} has ${payer.money}")      
-        return CheckResponse(True, "")
-
-    @staticmethod
-    def resolve(payer: Player, amount: int) -> ActionResult:
-        # Confirm validity
-        check = _MoneyTransfer.check(payer,amount)
-        if not check.validity:
-            raise CheckException()
-        # Execute
-        if payer.faction != "capitalists":
-            log = [payer.remove_money(amount)]
-        else:
+        if payer.faction == "Capitalists" and cap_first:
+            if not isinstance(payer, Capitalists):
+                raise ValueError("Capitalist faction has incorrect class")
             log = [payer.remove_capital(amount)]
+        else:
+            log = [payer.remove_money(amount)]           
         logger.info(*log)
         return ActionResult(log)
 
 
 @dataclass
-class _ReceiveMoney:
+class ChargeBank:
 
     @staticmethod
-    def check(player, amount):
-        if amount <= 0:
-            raise ValueError("Cannot receive negative money") 
+    def check(recipient: Player, amount: int, cap_first: bool = False):
+        positive(amount)
         return CheckResponse(True, "")
 
     @staticmethod
-    def resolve(player, amount):
-        log = [player.add_money(amount)]
+    def resolve(recipient: Player, amount: int, cap_first: bool = False):
+        # Confirm validity
+        check = ChargeBank.check(recipient, amount, cap_first)
+        if not check.validity:
+            raise CheckException()  
+        if recipient.faction == "Capitalists" and cap_first:
+            if not isinstance(recipient, Capitalists):
+                raise ValueError("Capitalist faction has incorrect class")
+            log = [recipient.add_capital(amount)]
+        else:
+            log = [recipient.add_money(amount)]
         logger.info(*log)
         return ActionResult(log)
 
 
 @dataclass
-class _MoneyTransfer:
-
-    @staticmethod
-    def check(sender: Player, receiver: Player, amount: int) -> CheckResponse:
-        # Basic check flow
-        if amount <= 0:
-            raise ValueError("Amount must be positive")
-        if sender is receiver:
-            raise ValueError("Cannot transfer to self")
-        if sender.money >= amount:
-            return CheckResponse(True, "")
-        # For senders with insufficient funds
-        return CheckResponse(False, f"Cannot afford to send ${amount}. {sender.faction} only has ${sender.money}")   
-    
-    @staticmethod
-    def resolve(sender: Player, receiver: Player, amount: int) -> ActionResult:
-        # Confirm validity
-        check = _MoneyTransfer.check(sender,receiver,amount)
-        if not check.validity:
-            raise CheckException()
-        # Sender has enough money
-        changes = []       
-        changes.append(sender.remove_money(amount))
-        changes.append(receiver.add_money(amount))
-        logger.info(*changes)
-        return ActionResult(changes)
-
-        
-@dataclass
-class _WorkerSpawn:
+class WorkerSpawn:
     """
     Handles birthing workers from the pool to the unemployment area.
     There is no room for ambiguity, it needs to receive a class and skill to function.
     """
-    from game.states import Player, GameState
 
     @staticmethod
     def check(gamestate: GameState, player: WorkingClass | MiddleClass, skill: str) -> CheckResponse:
         # Check class
         if player.faction not in refs.factions_with_population:
-           raise ValueError(f'{player.faction} does not have workers')
+           raise AttributeError(f'{player.faction} does not have workers')
         if player.faction == 'Middle Class' and gamestate.player_count < 3:
-            raise ValueError(f'{player.faction} is not in the game')
+            raise IndexError(f'{player.faction} is not in the game')
         if len(gamestate.worker_pool[player.faction]) == 0:
             return CheckResponse(False, 'No workers available for this faction')
 
@@ -167,7 +129,7 @@ class _WorkerSpawn:
         Updates player's population.
         """
         # Confirm validity
-        check = _WorkerSpawn.check(gamestate, player, skill)
+        check = WorkerSpawn.check(gamestate, player, skill)
         if not check.validity:
             raise CheckException()
         
@@ -191,7 +153,7 @@ class _WorkerSpawn:
         return ActionResult(changes)
 
 @dataclass
-class _WorkerHire:
+class WorkerHire:
     """
     Moves a worker from the unemployment area to a company
     
@@ -236,7 +198,7 @@ class _WorkerHire:
         target_slot: int
         """
         ### Validation check
-        if not _WorkerHire.check(gamestate, worker, target_companyslot, target_slot).validity:
+        if not WorkerHire.check(gamestate, worker, target_companyslot, target_slot).validity:
             raise CheckException()
         if target_companyslot.company is None:
             raise TypeError("Target slot is empty but check passed")
@@ -254,19 +216,19 @@ class _WorkerHire:
         return ActionResult(changes)
 
 @dataclass
-class _LoanRemove:
+class RemoveLoan:
 
     @staticmethod
     def check(player: Player) -> CheckResponse:
         # Basic check flow
         if player.loans <= 0:
             return CheckResponse(False, "Player has no loans")
-        return CheckResponse(True, "")
+        return PayBank.check(player, 50, True)
     
     @staticmethod
     def resolve(player: Player) -> ActionResult:
         # Confirm validity
-        check = _LoanRemove.check(player)
+        check = RemoveLoan.check(player)
         if not check.validity:
             raise CheckException()
         # Enact
@@ -275,7 +237,7 @@ class _LoanRemove:
         return ActionResult(changes)
 
 @dataclass
-class _CompanyFound:
+class CompanyFound:
     """
     Puts a company from one player's market onto the board
     
@@ -285,14 +247,7 @@ class _CompanyFound:
         
     @staticmethod
     def check(player: Player, gamestate: GameState, company: c.Company) -> CheckResponse:
-        """
-        ### Args
-        - player - the player with the company in their hand
-        - gamestate
-        - args
-            - company - the Company object to found
-            - slot - optional, the slot to move the company to
-        """
+
         if company not in player.market:
             return CheckResponse(False, "Company is not in the player's hand")
 
@@ -308,14 +263,8 @@ class _CompanyFound:
 
     @staticmethod
     def resolve(player: Player, gamestate: GameState, company: c.Company) -> ActionResult:
-        """
-        ### Args
-        - player - the player with the company in their hand
-        - gamestate
-        - company - Company object, which should be in the player's market
-        """
         # Validation check
-        if not _CompanyFound.check(player, gamestate, company).validity:
+        if not CompanyFound.check(player, gamestate, company).validity:
             raise CheckException()
         
         ### Execute ###
@@ -334,7 +283,7 @@ class _CompanyFound:
             raise TypeError("company slot not found, _CompanyFound.check() failed to detect")
 
         # Remove card from market
-        changes.append(player._remove_company_from_market(company))
+        changes.append(player.remove_company_from_market(company))
 
         # Put company in slot
         slot.company = company

@@ -1,7 +1,8 @@
 import logging
 logger = logging.getLogger(__name__)
 
-from game.states import GameState, Player
+from game.states.gamestate import GameState
+from game.states.players import Player
 from game.assets.messages import DecisionLogEntry
 
     
@@ -33,7 +34,7 @@ def score_decision(chain: list[DecisionLogEntry],
         (post_money - pre_money) / 50,
         post_points - pre_points,
         (pre_loans - post_loans) * 1.2,
-        post_influence - pre_influence * 0.5
+        (post_influence - pre_influence) * 0.5
     ])
     for r, val in post_resources.items():
         reward += (val - pre_resources[r]) * 0.3
